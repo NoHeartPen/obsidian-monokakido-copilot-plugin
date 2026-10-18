@@ -70,3 +70,30 @@ test('opening the dialog creates a detached measurement canvas in its owning doc
 	assert.equal(dialog.buttonMeasureCanvas.ownerDocument, ownerDocument);
 	assert.equal(dialog.buttonMeasureCanvas.parentNode, null);
 });
+
+test('initial analysis fills the open dialog and opens the dictionary once', t => {
+	const { dialog, ownerWindow } = createDialog(t);
+	dialog.searchWord = '';
+	dialog.searchWordInput = { setValue: t.mock.fn() };
+	t.mock.method(dialog, 'renderDictButtons', () => {});
+	ownerWindow.open = t.mock.fn();
+	dialog.setInitialAnalysisResult('world');
+	assert.equal(dialog.searchWord, 'world');
+	assert.deepEqual(dialog.candidates, ['world', null, null, null, null]);
+	assert.deepEqual(dialog.searchWordInput.setValue.mock.calls[0].arguments, ['world']);
+	assert.equal(dialog.renderDictButtons.mock.callCount(), 1);
+	assert.deepEqual(ownerWindow.open.mock.calls[0].arguments, ['mkdictionaries:///?text=world', '_blank']);
+});
+
+for (const action of ['close', 'move cursor']) {
+	test(`initial analysis is ignored after ${action}`, t => {
+		const { dialog, ownerWindow } = createDialog(t);
+		ownerWindow.open = t.mock.fn();
+		if (action === 'close') dialog.onClose();
+		else dialog.onCursorMove('hello world', 8);
+		dialog.setInitialAnalysisResult('world');
+		assert.equal(dialog.searchWord, 'hello');
+		assert.equal(dialog.renderCandidates.mock.callCount(), 0);
+		assert.equal(ownerWindow.open.mock.callCount(), 0);
+	});
+}

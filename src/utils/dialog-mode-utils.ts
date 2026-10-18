@@ -23,8 +23,10 @@ interface DialogWordData {
 	rawWord: string;
 }
 
-export function openDialogMode(app: App, data: DialogWordData) {
-	new SearchDialog(app, data).open();
+export function openDialog(app: App, data: DialogWordData) {
+	const dialog = new SearchDialog(app, data);
+	dialog.open();
+	return dialog;
 }
 
 class SearchDialog extends Modal {
@@ -71,6 +73,7 @@ class SearchDialog extends Modal {
 	 * 防抖定时器 ID，用于光标移动后延迟分析单词
 	 */
 	private cursorAnalysisTimer: number | null = null;
+	private initialAnalysisCancelled = false;
 
 	constructor(app: App, data: DialogWordData) {
 		super(app);
@@ -181,6 +184,9 @@ class SearchDialog extends Modal {
 			}
 		};
 
+		this.contextTextArea.addEventListener('input', () => {
+			this.initialAnalysisCancelled = true;
+		});
 		this.contextTextArea.addEventListener('click', handleCursorMove);
 		this.contextTextArea.addEventListener('keyup', (e: KeyboardEvent) => {
 			// 仅导航键触发，避免每次输入都调用 API
@@ -196,6 +202,7 @@ class SearchDialog extends Modal {
 	 * 光标移动回调：防抖 300ms 后分析光标处的单词并更新候选词列表
 	 */
 	private onCursorMove(context: string, cursorIndex: number) {
+		this.initialAnalysisCancelled = true;
 		if (this.cursorAnalysisTimer) {
 			this.modalEl.ownerDocument.defaultView?.clearTimeout(this.cursorAnalysisTimer);
 		}
@@ -307,6 +314,7 @@ class SearchDialog extends Modal {
 
 					.setPlaceholder('検索語を入力してください')
 					.onChange(value => {
+						this.initialAnalysisCancelled = true;
 						this.searchWord = value;
 						this.renderDictButtons();
 					});
@@ -467,7 +475,19 @@ class SearchDialog extends Modal {
 		this.modalEl.ownerDocument.defaultView?.open(buildDictUrl(this.searchWord), '_blank');
 	}
 
+	setInitialAnalysisResult(word: string) {
+		if (this.initialAnalysisCancelled) return;
+		this.data.searchWord = word;
+		this.searchWord = word;
+		this.candidates = this.buildCandidates(this.data);
+		this.searchWordInput.setValue(word);
+		this.renderCandidates();
+		this.renderDictButtons();
+		this.onDialogFirstOpened();
+	}
+
 	onClose() {
+		this.initialAnalysisCancelled = true;
 		if (this.cursorAnalysisTimer) {
 			this.modalEl.ownerDocument.defaultView?.clearTimeout(this.cursorAnalysisTimer);
 			this.cursorAnalysisTimer = null;
