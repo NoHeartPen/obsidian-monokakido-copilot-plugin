@@ -155,6 +155,7 @@ class SearchDialog extends Modal {
 		const area = this.contextTextArea;
 		const { context, cursorIndex } = this.data;
 		area.setSelectionRange(cursorIndex, cursorIndex);
+		this.lastCursorPos = area.selectionStart;
 		const win = area.ownerDocument.defaultView;
 		if (this.isMobile() && win) {
 			// Keep the editor's position visible while the phone keyboard is dismissed.
@@ -256,7 +257,7 @@ class SearchDialog extends Modal {
 		setting.infoEl.addClass('monokakido-hidden');
 		setting.controlEl.addClass('monokakido-full-width');
 
-		// 光标移动监听：点击 或 方向键/导航键 → 分析光标处单词
+		// 原生拖动光标也会改变选区，例如 iOS 上使用放大镜定位光标。
 		const handleCursorMove = () => {
 			const ta = this.contextTextArea;
 			const newPos = ta.selectionStart;
@@ -268,7 +269,10 @@ class SearchDialog extends Modal {
 
 		this.contextTextArea.addEventListener('input', () => {
 			this.initialAnalysisCancelled = true;
+			// 输入也会推进光标，先记录位置，避免随后的 selectionchange 触发查词。
+			this.lastCursorPos = this.contextTextArea.selectionStart;
 		});
+		this.contextTextArea.addEventListener('selectionchange', handleCursorMove);
 		this.contextTextArea.addEventListener('click', handleCursorMove);
 		this.contextTextArea.addEventListener('keyup', (e: KeyboardEvent) => {
 			// 仅导航键触发，避免每次输入都调用 API
