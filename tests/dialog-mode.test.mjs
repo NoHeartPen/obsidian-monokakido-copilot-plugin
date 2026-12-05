@@ -87,6 +87,27 @@ test('cursor debounce and cancellation use the modal owning window', async t => 
 	assert.equal(dialog.searchWord, 'hello');
 });
 
+for (const [method, editedContext] of [['addToNotes', 'edited text'], ['addToNotesAndOpenMemo', '']]) {
+	test(`${method} saves the current context before pending analysis runs`, async t => {
+		const { dialog, callbacks } = createDialog(t);
+		const create = t.mock.fn(async () => {});
+		dialog.app.workspace.getActiveFile = () => ({ path: 'source.md' });
+		dialog.app.fileManager = { generateMarkdownLink: () => '[[source]]' };
+		dialog.app.vault = { getAbstractFileByPath: () => null, create };
+		dialog.close = t.mock.fn();
+		dialog.onCursorMove('hello world', 8);
+		dialog.contextTextArea = { value: editedContext };
+
+		await dialog[method]();
+
+		assert.equal(callbacks.length, 1);
+		assert.deepEqual(create.mock.calls.map(call => call.arguments), [
+			['history.md', `\n> ${editedContext} [[source]]\n> hello\n> メモ：\n`],
+		]);
+		assert.equal(dialog.close.mock.callCount(), 1);
+	});
+}
+
 test('closing the dialog clears analysis on its owning window', t => {
 	const { dialog, ownerWindow } = createDialog(t);
 	dialog.onCursorMove('hello world', 8);
