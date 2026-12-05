@@ -51,6 +51,22 @@ body:not(.is-mobile) .modal.monokakido-search-dialog > :is(.modal-header-button,
     margin-block-start: var(--size-4-2, 8px);
 }
 
+.modal.monokakido-search-dialog .monokakido-context-measure {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+    box-sizing: content-box;
+}
+
+.modal.monokakido-search-dialog textarea.monokakido-context-position {
+    background-image: linear-gradient(var(--interactive-accent), var(--interactive-accent));
+    background-repeat: no-repeat;
+    background-attachment: local;
+    background-origin: padding-box;
+    background-position: var(--monokakido-position-x) var(--monokakido-position-y);
+    background-size: 2px var(--monokakido-position-height);
+}
+
 .modal.monokakido-search-dialog .monokakido-candidate-row .setting-item-control,
 .modal.monokakido-search-dialog .monokakido-candidates {
     min-width: 0;

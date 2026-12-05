@@ -1,4 +1,4 @@
-import { Modal, App, ButtonComponent, TextComponent, Setting, Notice, Platform, MarkdownView, TFile, normalizePath } from 'obsidian';
+import { Modal, App, ButtonComponent, TextComponent, Setting, Notice, Platform, MarkdownView, TFile, normalizePath, type EditorPosition } from 'obsidian';
 import { PLUGIN_SETTINGS } from '../main';
 import { buildDictUrl } from './open-dict-utils';
 import { writeToHistory } from './history-utils';
@@ -66,13 +66,17 @@ class SearchDialog extends Modal {
 	private savedEditorState: {
 		editor: import('obsidian').Editor;
 		file: TFile | null;
-		cursor: import('obsidian').EditorPosition;
+		cursor: EditorPosition;
+		anchor: EditorPosition;
+		context: string;
+		initialIndex: number;
 		scroll: { top: number; left: number };
 	} | null = null;
 	/**
 	 * 防抖定时器 ID，用于光标移动后延迟分析单词
 	 */
 	private cursorAnalysisTimer: number | null = null;
+	private contextResizeObserver?: ResizeObserver;
 	private initialAnalysisCancelled = false;
 
 	constructor(app: App, data: DialogWordData) {
@@ -91,6 +95,9 @@ class SearchDialog extends Modal {
 				editor: view.editor,
 				file: view.file,
 				cursor: view.editor.getCursor(),
+				anchor: view.editor.getCursor('anchor'),
+				context: data.context,
+				initialIndex: data.cursorIndex,
 				scroll: view.editor.getScrollInfo(),
 			};
 		}
@@ -145,8 +152,82 @@ class SearchDialog extends Modal {
 		// 操作按钮区域 (添加到笔记 / 取消)
 		this.buildActionButtons(contentEl);
 
+		const area = this.contextTextArea;
+		const { context, cursorIndex } = this.data;
+		area.setSelectionRange(cursorIndex, cursorIndex);
+		const win = area.ownerDocument.defaultView;
+		if (this.isMobile() && win) {
+			// Keep the editor's position visible while the phone keyboard is dismissed.
+			this.modalEl.tabIndex = -1;
+			this.modalEl.focus({ preventScroll: true });
+			this.contextResizeObserver = new win.ResizeObserver(() => {
+				if (area.isConnected && this.contextResizeObserver) this.scrollContextToCursorLine(true);
+			});
+			this.contextResizeObserver.observe(area);
+			area.addEventListener('focus', () => {
+				this.contextResizeObserver?.disconnect();
+				this.contextResizeObserver = undefined;
+				area.removeClass('monokakido-context-position');
+			}, { once: true });
+		} else if (!this.isMobile()) {
+			area.focus({ preventScroll: true });
+			win?.requestAnimationFrame(() => {
+				if (!area.isConnected || area.value !== context
+					|| area.selectionStart !== cursorIndex || area.selectionEnd !== cursorIndex) return;
+				this.scrollContextToCursorLine(false);
+			});
+		}
+
 		// Dialog 打开后的自动操作
 		this.onDialogFirstOpened();
+	}
+
+	private scrollContextToCursorLine(showPosition: boolean) {
+		const area = this.contextTextArea;
+		area.scrollTop = 0;
+		const cursor = area.selectionStart;
+		if (!showPosition && (cursor === 0 || area.scrollHeight <= area.clientHeight)) return;
+
+		const style = area.ownerDocument.defaultView?.getComputedStyle(area);
+		if (!style || !area.parentElement || area.clientWidth === 0) return;
+
+		// Measure the full text so wrapping on both sides of the cursor matches the textarea.
+		const mirror = area.parentElement.createDiv({ cls: 'monokakido-context-measure' });
+		try {
+			const width = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+			mirror.style.width = `${width}px`;
+			for (const property of [
+				'font', 'line-height', 'letter-spacing', 'word-spacing', 'tab-size',
+				'white-space', 'overflow-wrap', 'word-break', 'line-break', 'direction',
+				'text-align', 'text-align-last', 'text-indent', 'text-transform',
+			]) {
+				mirror.style.setProperty(property, style.getPropertyValue(property));
+			}
+			const text = area.ownerDocument.createTextNode(
+				area.value.endsWith('\n') ? area.value + '\u200b' : area.value,
+			);
+			mirror.append(text);
+
+			const range = area.ownerDocument.createRange();
+			range.setStart(text, 0);
+			range.setEnd(text, 1);
+			const firstLineTop = range.getBoundingClientRect().top;
+			range.setEnd(text, Math.min(cursor + 1, text.length));
+			range.setStart(text, cursor);
+			const rect = range.getBoundingClientRect();
+			if (showPosition) {
+				const bounds = mirror.getBoundingClientRect();
+				area.setCssProps({
+					'--monokakido-position-x': `${rect.left - bounds.left + parseFloat(style.paddingLeft)}px`,
+					'--monokakido-position-y': `${rect.top - bounds.top + parseFloat(style.paddingTop)}px`,
+					'--monokakido-position-height': `${rect.height}px`,
+				});
+				area.addClass('monokakido-context-position');
+			}
+			area.scrollTop = Math.floor(rect.top - firstLineTop);
+		} finally {
+			mirror.remove();
+		}
 	}
 
 	/**
@@ -486,24 +567,45 @@ class SearchDialog extends Modal {
 
 	onClose() {
 		this.initialAnalysisCancelled = true;
+		this.contextResizeObserver?.disconnect();
+		this.contextResizeObserver = undefined;
 		if (this.cursorAnalysisTimer) {
 			this.modalEl.ownerDocument.defaultView?.clearTimeout(this.cursorAnalysisTimer);
 			this.cursorAnalysisTimer = null;
 		}
 
-		// 移动端等待键盘收起后恢复原滚动偏移，不改变光标或焦点。
 		const saved = this.savedEditorState;
 		this.savedEditorState = null;
-		if (!this.isMobile() || !saved) return;
-		this.modalEl.ownerDocument.defaultView?.setTimeout(() => {
+		if (!saved) return;
+		const { editor } = saved;
+		const stillAtSource = () => {
 			const view = this.app.workspace.getMostRecentLeaf()?.view;
-			// 切换笔记、编辑器或移动光标后，不再恢复旧位置。
 			if (!(view instanceof MarkdownView)
-				|| view.file !== saved.file || view.editor !== saved.editor) return;
-			const currentCursor = saved.editor.getCursor();
-			if (currentCursor.line !== saved.cursor.line || currentCursor.ch !== saved.cursor.ch) return;
-			saved.editor.scrollTo(saved.scroll.left, saved.scroll.top);
-		}, 350);
+				|| view.file !== saved.file || view.editor !== editor) return false;
+			const cursor = editor.getCursor();
+			const anchor = editor.getCursor('anchor');
+			return cursor.line === saved.cursor.line && cursor.ch === saved.cursor.ch
+				&& anchor.line === saved.anchor.line && anchor.ch === saved.anchor.ch;
+		};
+		if (!stillAtSource()) return;
+
+		const area = this.contextTextArea;
+		const index = area.selectionDirection === 'backward' ? area.selectionStart : area.selectionEnd;
+		if (index !== saved.initialIndex && area.value === saved.context) {
+			const selection = editor.getSelection();
+			if ((selection || editor.getLine(saved.cursor.line)) === saved.context) {
+				const start = selection ? editor.getCursor('from') : { line: saved.cursor.line, ch: 0 };
+				const target = editor.offsetToPos(editor.posToOffset(start) + index);
+				editor.setCursor(target);
+				editor.scrollIntoView({ from: target, to: target });
+				return;
+			}
+		}
+		if (this.isMobile()) {
+			this.modalEl.ownerDocument.defaultView?.setTimeout(() => {
+				if (stillAtSource()) editor.scrollTo(saved.scroll.left, saved.scroll.top);
+			}, 350);
+		}
 	}
 
 	/**

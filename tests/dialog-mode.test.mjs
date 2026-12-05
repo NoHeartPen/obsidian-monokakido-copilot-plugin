@@ -3,9 +3,9 @@ import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import { loadUtility, replaceGlobal } from './helpers/load-utility.mjs';
 
-const { openDialog, boundary, Platform } = await loadUtility('dialog-mode-utils');
+const { openDialog, boundary, Platform, MarkdownView } = await loadUtility('dialog-mode-utils');
 
-function createDialog(t) {
+function createDialog(t, view, context = 'hello world', cursorIndex = 1) {
 	Platform.isMobileApp = false;
 	const callbacks = [];
 	const ownerWindow = {
@@ -21,11 +21,57 @@ function createDialog(t) {
 		adoptNode: t.mock.fn(node => { node.ownerDocument = ownerDocument; return node; }),
 	};
 	replaceGlobal(t, 'createEl', t.mock.fn(tag => ({ tagName: tag.toUpperCase(), ownerDocument: {}, parentNode: null })));
-	const app = { workspace: { containerEl: { ownerDocument }, getMostRecentLeaf: () => undefined } };
-	openDialog(app, { context: 'hello world', cursorIndex: 1, searchWord: 'hello', rawWord: 'hello' });
+	const app = { workspace: { containerEl: { ownerDocument }, getMostRecentLeaf: () => ({ view }) } };
+	openDialog(app, { context, cursorIndex, searchWord: 'hello', rawWord: 'hello' });
 	const dialog = boundary.lastDialog;
 	t.mock.method(dialog, 'renderCandidates', () => {});
 	return { dialog, callbacks, ownerWindow, ownerDocument };
+}
+
+test('closing before analysis finishes maps the active end into a multiline editor selection', t => {
+	const view = new MarkdownView();
+	const from = { line: 1, ch: 2 };
+	const head = { line: 2, ch: 3 };
+	const context = '日本\n🍞屋';
+	view.editor = {
+		getCursor: side => side === 'anchor' || side === 'from' ? from : head,
+		getScrollInfo: () => ({ left: 0, top: 0 }),
+		getSelection: () => context,
+		posToOffset: pos => { assert.deepEqual(pos, from); return 9; },
+		offsetToPos: offset => { assert.equal(offset, 14); return { line: 2, ch: 2 }; },
+		setCursor: t.mock.fn(), scrollIntoView: t.mock.fn(),
+	};
+	const { dialog, callbacks } = createDialog(t, view, context, 0);
+	Platform.isMobileApp = true;
+	dialog.contextTextArea = { value: context, selectionStart: 5, selectionEnd: 6, selectionDirection: 'backward' };
+	dialog.onClose();
+	assert.deepEqual(view.editor.setCursor.mock.calls[0].arguments, [{ line: 2, ch: 2 }]);
+	assert.equal(view.editor.scrollIntoView.mock.callCount(), 1);
+	assert.equal(callbacks.length, 0);
+});
+
+for (const scenario of ['moved', 'unchanged', 'edited context', 'edited source', 'switched file']) {
+	test(`returning to the source line: ${scenario}`, t => {
+		const view = new MarkdownView();
+		view.file = {};
+		view.editor = {
+			getCursor: () => ({ line: 4, ch: 1 }),
+			getScrollInfo: () => ({ left: 0, top: 0 }),
+			getSelection: () => '',
+			getLine: () => scenario === 'edited source' ? 'changed' : 'hello world',
+			posToOffset: pos => { assert.deepEqual(pos, { line: 4, ch: 0 }); return 12; },
+			offsetToPos: offset => ({ line: 4, ch: offset - 12 }),
+			setCursor: t.mock.fn(), scrollIntoView: t.mock.fn(),
+		};
+		const { dialog } = createDialog(t, view);
+		const index = scenario === 'unchanged' ? 1 : 8;
+		dialog.contextTextArea = { value: scenario === 'edited context' ? 'changed' : 'hello world',
+			selectionStart: index, selectionEnd: index };
+		if (scenario === 'switched file') view.file = {};
+		dialog.onClose();
+		assert.deepEqual(view.editor.setCursor.mock.calls.map(call => call.arguments),
+			scenario === 'moved' ? [[{ line: 4, ch: 8 }]] : []);
+	});
 }
 
 test('cursor debounce and cancellation use the modal owning window', async t => {
