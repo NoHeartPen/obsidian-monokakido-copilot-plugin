@@ -231,6 +231,7 @@ class SearchDialog extends Modal {
 	 */
 	private buildCandidateButtons(container: HTMLElement) {
 		const setting = new Setting(container)
+			.setClass('monokakido-candidate-row')
 			.setName(this.showLabels() ? 'もしかして：' : '');
 		if (!this.showLabels()) {
 			setting.infoEl.addClass('monokakido-hidden');
@@ -238,7 +239,7 @@ class SearchDialog extends Modal {
 		if (this.isMobile()) {
 			setting.controlEl.addClass('monokakido-full-width');
 		}
-		this.candidateContainer = setting.controlEl.createDiv();
+		this.candidateContainer = setting.controlEl.createDiv({ cls: 'monokakido-candidates' });
 		this.renderCandidates();
 	}
 
@@ -251,13 +252,12 @@ class SearchDialog extends Modal {
 		// 移动端使用更紧凑的布局
 		this.candidateContainer.addClass('monokakido-flex');
 		this.candidateContainer.addClass('monokakido-wrap');
-		this.candidateContainer.style.gap = this.isMobile() ? '4px' : '6px';
+		if (this.isMobile()) this.candidateContainer.addClass('monokakido-candidates-mobile');
 
 		this.candidates.forEach((candidate) => {
 			if (candidate === null) return;
 			const isActive = candidate === this.searchWord;
 			const btn = new ButtonComponent(this.candidateContainer)
-				.setButtonText(candidate)
 				.onClick(() => {
 					this.selectCandidate(candidate);
 				});
@@ -266,10 +266,7 @@ class SearchDialog extends Modal {
 				btn.setCta();
 			}
 
-			// 移动端按钮宽度自适应，且文本居中
-			if (this.isMobile()) {
-				this.applyMobileButtonContentWidth(btn);
-			}
+			btn.buttonEl.createSpan({ text: candidate, cls: 'monokakido-candidate-label' });
 		});
 	}
 

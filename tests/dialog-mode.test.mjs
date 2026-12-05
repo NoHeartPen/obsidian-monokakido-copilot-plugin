@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import { loadUtility, replaceGlobal } from './helpers/load-utility.mjs';
 
-const { openDialogMode, boundary, Platform } = await loadUtility('dialog-mode-utils');
+const { openDialog, boundary, Platform } = await loadUtility('dialog-mode-utils');
 
 function createDialog(t) {
 	Platform.isMobileApp = false;
@@ -22,7 +22,7 @@ function createDialog(t) {
 	};
 	replaceGlobal(t, 'createEl', t.mock.fn(tag => ({ tagName: tag.toUpperCase(), ownerDocument: {}, parentNode: null })));
 	const app = { workspace: { containerEl: { ownerDocument }, getMostRecentLeaf: () => undefined } };
-	openDialogMode(app, { context: 'hello world', cursorIndex: 1, searchWord: 'hello', rawWord: 'hello' });
+	openDialog(app, { context: 'hello world', cursorIndex: 1, searchWord: 'hello', rawWord: 'hello' });
 	const dialog = boundary.lastDialog;
 	t.mock.method(dialog, 'renderCandidates', () => {});
 	return { dialog, callbacks, ownerWindow, ownerDocument };
