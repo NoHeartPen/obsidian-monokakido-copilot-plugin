@@ -159,6 +159,7 @@ class SearchDialog extends Modal {
 		const rows = Math.min(Math.max(lines, 4), maxRows);
 
 		const setting = new Setting(container)
+			.setClass('monokakido-context-row')
 			.addTextArea(ta => {
 				ta.setValue(this.data.context)
 					.setPlaceholder('何か入力してみましょう');

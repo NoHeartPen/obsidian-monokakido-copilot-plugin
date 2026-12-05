@@ -43,6 +43,14 @@
     justify-content: flex-end;
 }
 
+body:not(.is-mobile) .modal.monokakido-search-dialog > :is(.modal-header-button, .modal-close-button) .svg-icon {
+    --icon-size: var(--icon-l, 18px);
+}
+
+.modal.monokakido-search-dialog .monokakido-context-row {
+    margin-block-start: var(--size-4-2, 8px);
+}
+
 .modal.monokakido-search-dialog .monokakido-candidate-row .setting-item-control,
 .modal.monokakido-search-dialog .monokakido-candidates {
     min-width: 0;
