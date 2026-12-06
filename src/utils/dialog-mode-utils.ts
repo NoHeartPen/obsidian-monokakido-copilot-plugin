@@ -93,7 +93,7 @@ class SearchDialog extends Modal {
 		if (Platform.isDesktopApp && Platform.isMacOS) {
 			for (const key of DICTIONARY_SHORTCUT_KEYS) {
 				this.scope.register(['Ctrl'], key, event => {
-					if (event.isComposing) return;
+					if (event.isComposing || !this.dictButtonContainer) return;
 					const button = this.dictButtonContainer.querySelector<HTMLButtonElement>(
 						`button[aria-keyshortcuts="Control+${key}"]`,
 					);
