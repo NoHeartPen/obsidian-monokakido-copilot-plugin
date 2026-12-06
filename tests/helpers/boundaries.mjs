@@ -22,12 +22,13 @@ export function normalizePath(path) {
 }
 
 export class MarkdownView {}
-export const Platform = { isMobileApp: false };
+export const Platform = { isMobileApp: false, isDesktopApp: true, isMacOS: false };
 
 
 export class Modal {
 	constructor(app) {
 		this.app = app;
+		this.scope = app.modalScope;
 		this.modalEl = { ownerDocument: app.workspace.containerEl.ownerDocument, addClass() {} };
 	}
 	open() { boundary.lastDialog = this; }

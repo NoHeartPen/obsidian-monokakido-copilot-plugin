@@ -101,3 +101,37 @@ test('mobile search opens the dictionary even when clipboard mode was selected',
 	await doSearch('word');
 	assert.deepEqual(open.mock.calls[0].arguments, ['mkdictionaries:///?text=word', '_blank']);
 });
+
+test('dialog opens and shows progress before the API; repeated shortcuts share one pending search', async t => {
+	const app = createApp(t, '食べた');
+	let finishRequest;
+	replaceGlobal(t, 'navigator', { onLine: true });
+	boundary.request = t.mock.fn(() => {
+		assert.equal(boundary.dialog.app, app);
+		assert.equal(boundary.dialog.data.searchWord, '');
+		assert.deepEqual(boundary.notices, ['分析中、少々お待ちください。']);
+		return new Promise(resolve => { finishRequest = resolve; });
+	});
+	const search = searchWordAtCursorInDialog(app);
+	const dialog = boundary.dialog;
+	await searchWordAtCursorInDialog(app);
+	await searchWordAtCursor(app);
+	assert.equal(boundary.dialog, dialog);
+	assert.equal(boundary.request.mock.callCount(), 1);
+	finishRequest({ status: 200, json: { jishokei: '食べる' } });
+	await search;
+	assert.equal(dialog.data.searchWord, '食べる');
+	assert.equal(app.vault.append.mock.callCount(), 0);
+});
+
+test('a failed analysis releases the shortcut guard for retry', async t => {
+	const app = createApp(t, '食べた');
+	replaceGlobal(t, 'navigator', { onLine: true });
+	t.mock.method(console, 'error', () => {});
+	boundary.request = t.mock.fn(async () => { throw new Error('offline'); });
+	await searchWordAtCursorInDialog(app);
+	boundary.request = t.mock.fn(async () => ({ status: 200, json: { jishokei: '食べる' } }));
+	await searchWordAtCursorInDialog(app);
+	assert.equal(boundary.request.mock.callCount(), 1);
+	assert.equal(boundary.dialog.data.searchWord, '食べる');
+});

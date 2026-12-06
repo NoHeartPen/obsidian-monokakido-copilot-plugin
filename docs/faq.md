@@ -6,6 +6,12 @@ A: On Mac, please make sure that “Clipboard Search” is **enabled** in the Mo
 
 ![Clipboard Search is enabled](../asset/01.png)
 
+Q: How do I open a dictionary with a keyboard shortcut?
+
+A: These shortcuts are available only in the pop-up shown in Dialog mode on macOS desktop. Press `Control + 1` (`⌃1`) to focus the default dictionary button and immediately look up the current search term in that dictionary. Use `⌃2` through `⌃9` to open the remaining dictionaries in the order their buttons appear in the plugin. Hover over a dictionary button to see its shortcut. Use `Tab` to move focus to the next button and `Shift + Tab` to move it to the previous button.
+
+After opening Monokakido via a URL, click its search field before using shortcuts in the Monokakido window.
+
 Q: How can I use the dictionaries I've already configured in a new vault?
 
 A: Back up the dictionary configuration in your original vault, then import it into the new vault by pasting the JSON or selecting the backup file.

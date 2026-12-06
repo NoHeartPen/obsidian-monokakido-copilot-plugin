@@ -3,12 +3,19 @@ import { debugLog, PLUGIN_SETTINGS } from '../main';
 import { openDictUrl, write2ClipBoard } from './open-dict-utils';
 import { analyzeCursorWord, getRawCursorWord } from './analyze-word-utils';
 import { writeToHistory } from './history-utils';
-import { openDialogMode } from './dialog-mode-utils';
+import { openDialog } from './dialog-mode-utils';
+
+/**
+ * 用于跟踪正在进行的搜索，防止重复搜索
+ */
+const pendingSearches = new WeakSet<App>();
 
 /**
  * 搜索光标附近的单词
  */
 export async function searchWordAtCursor(app: App) {
+    if (pendingSearches.has(app)) return;
+    pendingSearches.add(app);
     new Notice('分析中、少々お待ちください。');
     try {
         const cursorWord = await getCursorWord(app);
@@ -18,6 +25,8 @@ export async function searchWordAtCursor(app: App) {
         await doSearch(cursorWord);
     } catch (error) {
         console.error('Error getting cursor word:', error);
+    } finally {
+        pendingSearches.delete(app);
     }
 }
 
@@ -25,26 +34,26 @@ export async function searchWordAtCursor(app: App) {
  * 在 Dialog 模式中搜索光标附近的单词
  */
 export async function searchWordAtCursorInDialog(app: App) {
+    // 防止重复搜索
+    if (pendingSearches.has(app)) return;
+    pendingSearches.add(app);
     try {
         const result = getContextAndIndex(app);
-        if (!result) {
+        if (!result?.context) {
             new Notice("あれ？何も入力されていないのよ");
             return;
         }
+        const { context, cursorIndex } = result;
+        const rawWord = getRawCursorWord(context, cursorIndex);
+        const dialog = openDialog(app, { context, searchWord: '', cursorIndex, rawWord });
         new Notice('分析中、少々お待ちください。');
 
-        const { context, cursorIndex } = result;
         const word = await analyzeCursorWord(context, cursorIndex);
-        if (!word) {
-            return;
-        }
-
-        // 获取光标附近的原始文本（未经分析处理，用作候选词第4个）
-        const rawWord = getRawCursorWord(context, cursorIndex);
-
-        openDialogMode(app, { context, searchWord: word, cursorIndex, rawWord });
+        if (word) dialog.setInitialAnalysisResult(word);
     } catch (error) {
         console.error('Error getting cursor word:', error);
+    } finally {
+        pendingSearches.delete(app);
     }
 }
 

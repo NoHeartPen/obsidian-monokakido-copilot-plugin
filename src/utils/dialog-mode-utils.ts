@@ -1,8 +1,10 @@
-import { Modal, App, ButtonComponent, TextComponent, Setting, Notice, Platform, MarkdownView, TFile, normalizePath } from 'obsidian';
+import { Modal, App, ButtonComponent, TextComponent, Setting, Notice, Platform, MarkdownView, TFile, normalizePath, type EditorPosition } from 'obsidian';
 import { PLUGIN_SETTINGS } from '../main';
 import { buildDictUrl } from './open-dict-utils';
 import { writeToHistory } from './history-utils';
 import { getRawCursorWord, analyzeCursorWord } from './analyze-word-utils';
+
+const DICTIONARY_SHORTCUT_KEYS = '123456789';
 
 interface DialogWordData {
 	/**
@@ -23,8 +25,10 @@ interface DialogWordData {
 	rawWord: string;
 }
 
-export function openDialogMode(app: App, data: DialogWordData) {
-	new SearchDialog(app, data).open();
+export function openDialog(app: App, data: DialogWordData) {
+	const dialog = new SearchDialog(app, data);
+	dialog.open();
+	return dialog;
 }
 
 class SearchDialog extends Modal {
@@ -64,13 +68,18 @@ class SearchDialog extends Modal {
 	private savedEditorState: {
 		editor: import('obsidian').Editor;
 		file: TFile | null;
-		cursor: import('obsidian').EditorPosition;
+		cursor: EditorPosition;
+		anchor: EditorPosition;
+		context: string;
+		initialIndex: number;
 		scroll: { top: number; left: number };
 	} | null = null;
 	/**
 	 * 防抖定时器 ID，用于光标移动后延迟分析单词
 	 */
 	private cursorAnalysisTimer: number | null = null;
+	private contextResizeObserver?: ResizeObserver;
+	private initialAnalysisCancelled = false;
 
 	constructor(app: App, data: DialogWordData) {
 		super(app);
@@ -81,6 +90,22 @@ class SearchDialog extends Modal {
 		this.searchWord = data.searchWord;  // 默认选择第一个候选词（API 分析结果）
 		this.candidates = this.buildCandidates(data);
 		this.lastCursorPos = data.cursorIndex;
+		if (Platform.isDesktopApp && Platform.isMacOS) {
+			for (const key of DICTIONARY_SHORTCUT_KEYS) {
+				this.scope.register(['Ctrl'], key, event => {
+					if (event.isComposing || !this.dictButtonContainer) return;
+					const button = this.dictButtonContainer.querySelector<HTMLButtonElement>(
+						`button[aria-keyshortcuts="Control+${key}"]`,
+					);
+					if (!button) return;
+					if (!event.repeat) {
+						button.focus();
+						button.click();
+					}
+					return false;
+				});
+			}
+		}
 		// 在 Modal.open() 改变焦点或唤起键盘之前保存位置。
 		const view = this.app.workspace.getMostRecentLeaf()?.view;
 		if (view instanceof MarkdownView) {
@@ -88,6 +113,9 @@ class SearchDialog extends Modal {
 				editor: view.editor,
 				file: view.file,
 				cursor: view.editor.getCursor(),
+				anchor: view.editor.getCursor('anchor'),
+				context: data.context,
+				initialIndex: data.cursorIndex,
 				scroll: view.editor.getScrollInfo(),
 			};
 		}
@@ -142,8 +170,83 @@ class SearchDialog extends Modal {
 		// 操作按钮区域 (添加到笔记 / 取消)
 		this.buildActionButtons(contentEl);
 
+		const area = this.contextTextArea;
+		const { context, cursorIndex } = this.data;
+		area.setSelectionRange(cursorIndex, cursorIndex);
+		this.lastCursorPos = area.selectionStart;
+		const win = area.ownerDocument.defaultView;
+		if (this.isMobile() && win) {
+			// Keep the editor's position visible while the phone keyboard is dismissed.
+			this.modalEl.tabIndex = -1;
+			this.modalEl.focus({ preventScroll: true });
+			this.contextResizeObserver = new win.ResizeObserver(() => {
+				if (area.isConnected && this.contextResizeObserver) this.scrollContextToCursorLine(true);
+			});
+			this.contextResizeObserver.observe(area);
+			area.addEventListener('focus', () => {
+				this.contextResizeObserver?.disconnect();
+				this.contextResizeObserver = undefined;
+				area.removeClass('monokakido-context-position');
+			}, { once: true });
+		} else if (!this.isMobile()) {
+			area.focus({ preventScroll: true });
+			win?.requestAnimationFrame(() => {
+				if (!area.isConnected || area.value !== context
+					|| area.selectionStart !== cursorIndex || area.selectionEnd !== cursorIndex) return;
+				this.scrollContextToCursorLine(false);
+			});
+		}
+
 		// Dialog 打开后的自动操作
 		this.onDialogFirstOpened();
+	}
+
+	private scrollContextToCursorLine(showPosition: boolean) {
+		const area = this.contextTextArea;
+		area.scrollTop = 0;
+		const cursor = area.selectionStart;
+		if (!showPosition && (cursor === 0 || area.scrollHeight <= area.clientHeight)) return;
+
+		const style = area.ownerDocument.defaultView?.getComputedStyle(area);
+		if (!style || !area.parentElement || area.clientWidth === 0) return;
+
+		// Measure the full text so wrapping on both sides of the cursor matches the textarea.
+		const mirror = area.parentElement.createDiv({ cls: 'monokakido-context-measure' });
+		try {
+			const width = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+			mirror.style.width = `${width}px`;
+			for (const property of [
+				'font', 'line-height', 'letter-spacing', 'word-spacing', 'tab-size',
+				'white-space', 'overflow-wrap', 'word-break', 'line-break', 'direction',
+				'text-align', 'text-align-last', 'text-indent', 'text-transform',
+			]) {
+				mirror.style.setProperty(property, style.getPropertyValue(property));
+			}
+			const text = area.ownerDocument.createTextNode(
+				area.value.endsWith('\n') ? area.value + '\u200b' : area.value,
+			);
+			mirror.append(text);
+
+			const range = area.ownerDocument.createRange();
+			range.setStart(text, 0);
+			range.setEnd(text, 1);
+			const firstLineTop = range.getBoundingClientRect().top;
+			range.setEnd(text, Math.min(cursor + 1, text.length));
+			range.setStart(text, cursor);
+			const rect = range.getBoundingClientRect();
+			if (showPosition) {
+				const bounds = mirror.getBoundingClientRect();
+				area.setCssProps({
+					'--monokakido-position-x': `${rect.left - bounds.left + parseFloat(style.paddingLeft)}px`,
+					'--monokakido-position-y': `${rect.top - bounds.top + parseFloat(style.paddingTop)}px`,
+					'--monokakido-position-height': `${rect.height}px`,
+				});
+				area.addClass('monokakido-context-position');
+			}
+			area.scrollTop = Math.floor(rect.top - firstLineTop);
+		} finally {
+			mirror.remove();
+		}
 	}
 
 	/**
@@ -156,6 +259,7 @@ class SearchDialog extends Modal {
 		const rows = Math.min(Math.max(lines, 4), maxRows);
 
 		const setting = new Setting(container)
+			.setClass('monokakido-context-row')
 			.addTextArea(ta => {
 				ta.setValue(this.data.context)
 					.setPlaceholder('何か入力してみましょう');
@@ -171,7 +275,7 @@ class SearchDialog extends Modal {
 		setting.infoEl.addClass('monokakido-hidden');
 		setting.controlEl.addClass('monokakido-full-width');
 
-		// 光标移动监听：点击 或 方向键/导航键 → 分析光标处单词
+		// 原生拖动光标也会改变选区，例如 iOS 上使用放大镜定位光标。
 		const handleCursorMove = () => {
 			const ta = this.contextTextArea;
 			const newPos = ta.selectionStart;
@@ -181,6 +285,12 @@ class SearchDialog extends Modal {
 			}
 		};
 
+		this.contextTextArea.addEventListener('input', () => {
+			this.initialAnalysisCancelled = true;
+			// 输入也会推进光标，先记录位置，避免随后的 selectionchange 触发查词。
+			this.lastCursorPos = this.contextTextArea.selectionStart;
+		});
+		this.contextTextArea.addEventListener('selectionchange', handleCursorMove);
 		this.contextTextArea.addEventListener('click', handleCursorMove);
 		this.contextTextArea.addEventListener('keyup', (e: KeyboardEvent) => {
 			// 仅导航键触发，避免每次输入都调用 API
@@ -196,6 +306,7 @@ class SearchDialog extends Modal {
 	 * 光标移动回调：防抖 300ms 后分析光标处的单词并更新候选词列表
 	 */
 	private onCursorMove(context: string, cursorIndex: number) {
+		this.initialAnalysisCancelled = true;
 		if (this.cursorAnalysisTimer) {
 			this.modalEl.ownerDocument.defaultView?.clearTimeout(this.cursorAnalysisTimer);
 		}
@@ -224,6 +335,7 @@ class SearchDialog extends Modal {
 	 */
 	private buildCandidateButtons(container: HTMLElement) {
 		const setting = new Setting(container)
+			.setClass('monokakido-candidate-row')
 			.setName(this.showLabels() ? 'もしかして：' : '');
 		if (!this.showLabels()) {
 			setting.infoEl.addClass('monokakido-hidden');
@@ -231,7 +343,7 @@ class SearchDialog extends Modal {
 		if (this.isMobile()) {
 			setting.controlEl.addClass('monokakido-full-width');
 		}
-		this.candidateContainer = setting.controlEl.createDiv();
+		this.candidateContainer = setting.controlEl.createDiv({ cls: 'monokakido-candidates' });
 		this.renderCandidates();
 	}
 
@@ -244,13 +356,12 @@ class SearchDialog extends Modal {
 		// 移动端使用更紧凑的布局
 		this.candidateContainer.addClass('monokakido-flex');
 		this.candidateContainer.addClass('monokakido-wrap');
-		this.candidateContainer.style.gap = this.isMobile() ? '4px' : '6px';
+		if (this.isMobile()) this.candidateContainer.addClass('monokakido-candidates-mobile');
 
 		this.candidates.forEach((candidate) => {
 			if (candidate === null) return;
 			const isActive = candidate === this.searchWord;
 			const btn = new ButtonComponent(this.candidateContainer)
-				.setButtonText(candidate)
 				.onClick(() => {
 					this.selectCandidate(candidate);
 				});
@@ -259,10 +370,7 @@ class SearchDialog extends Modal {
 				btn.setCta();
 			}
 
-			// 移动端按钮宽度自适应，且文本居中
-			if (this.isMobile()) {
-				this.applyMobileButtonContentWidth(btn);
-			}
+			btn.buttonEl.createSpan({ text: candidate, cls: 'monokakido-candidate-label' });
 		});
 	}
 
@@ -307,6 +415,7 @@ class SearchDialog extends Modal {
 
 					.setPlaceholder('検索語を入力してください')
 					.onChange(value => {
+						this.initialAnalysisCancelled = true;
 						this.searchWord = value;
 						this.renderDictButtons();
 					});
@@ -360,32 +469,24 @@ class SearchDialog extends Modal {
 			return;
 		}
 
-		// 第一个按钮: デフォルトの辞書（使用 dictURL 设置）
-		const defaultUrl = buildDictUrl(this.searchWord);
-		const defaultBtn = new ButtonComponent(this.dictButtonContainer)
-			.setButtonText('デフォルト')
-			.setCta()
-			.onClick(() => {
-				this.modalEl.ownerDocument.defaultView?.open(defaultUrl, '_blank');
-			});
-
-		if (this.isMobile()) {
-			this.applyMobileButtonContentWidth(defaultBtn);
-		} else {
-			// 桌面端: 按钮宽度按内容自适应，不撑开
-			defaultBtn.buttonEl.addClass('monokakido-content-width');
-		}
-
-		// 后续按钮: 用户自定义的辞典
-		const categories = PLUGIN_SETTINGS.dialogDictCategories;
-		categories.forEach(({ label, url: urlTemplate }) => {
+		const dictionaries = [
+			{ label: 'デフォルト', url: PLUGIN_SETTINGS.dictURL },
+			...PLUGIN_SETTINGS.dialogDictCategories,
+		];
+		dictionaries.forEach(({ label, url: urlTemplate }, index) => {
 			const url = buildDictUrl(this.searchWord, urlTemplate);
+			const key = DICTIONARY_SHORTCUT_KEYS[index];
 			const btn = new ButtonComponent(this.dictButtonContainer)
 				.setButtonText(label)
 				.onClick(() => {
 					this.modalEl.ownerDocument.defaultView?.open(url, '_blank');
 				});
 
+			if (index === 0) btn.setCta();
+			if (Platform.isDesktopApp && Platform.isMacOS && key !== undefined) {
+				btn.setTooltip(`⌃${key} で開く`);
+				btn.buttonEl.setAttribute('aria-keyshortcuts', `Control+${key}`);
+			}
 			if (this.isMobile()) {
 				this.applyMobileButtonContentWidth(btn);
 			} else {
@@ -467,25 +568,58 @@ class SearchDialog extends Modal {
 		this.modalEl.ownerDocument.defaultView?.open(buildDictUrl(this.searchWord), '_blank');
 	}
 
+	setInitialAnalysisResult(word: string) {
+		if (this.initialAnalysisCancelled) return;
+		this.data.searchWord = word;
+		this.searchWord = word;
+		this.candidates = this.buildCandidates(this.data);
+		this.searchWordInput.setValue(word);
+		this.renderCandidates();
+		this.renderDictButtons();
+		this.onDialogFirstOpened();
+	}
+
 	onClose() {
+		this.initialAnalysisCancelled = true;
+		this.contextResizeObserver?.disconnect();
+		this.contextResizeObserver = undefined;
 		if (this.cursorAnalysisTimer) {
 			this.modalEl.ownerDocument.defaultView?.clearTimeout(this.cursorAnalysisTimer);
 			this.cursorAnalysisTimer = null;
 		}
 
-		// 移动端等待键盘收起后恢复原滚动偏移，不改变光标或焦点。
 		const saved = this.savedEditorState;
 		this.savedEditorState = null;
-		if (!this.isMobile() || !saved) return;
-		this.modalEl.ownerDocument.defaultView?.setTimeout(() => {
+		if (!saved) return;
+		const { editor } = saved;
+		const stillAtSource = () => {
 			const view = this.app.workspace.getMostRecentLeaf()?.view;
-			// 切换笔记、编辑器或移动光标后，不再恢复旧位置。
 			if (!(view instanceof MarkdownView)
-				|| view.file !== saved.file || view.editor !== saved.editor) return;
-			const currentCursor = saved.editor.getCursor();
-			if (currentCursor.line !== saved.cursor.line || currentCursor.ch !== saved.cursor.ch) return;
-			saved.editor.scrollTo(saved.scroll.left, saved.scroll.top);
-		}, 350);
+				|| view.file !== saved.file || view.editor !== editor) return false;
+			const cursor = editor.getCursor();
+			const anchor = editor.getCursor('anchor');
+			return cursor.line === saved.cursor.line && cursor.ch === saved.cursor.ch
+				&& anchor.line === saved.anchor.line && anchor.ch === saved.anchor.ch;
+		};
+		if (!stillAtSource()) return;
+
+		const area = this.contextTextArea;
+		const index = area.selectionDirection === 'backward' ? area.selectionStart : area.selectionEnd;
+		if (index !== saved.initialIndex && area.value === saved.context) {
+			const selection = editor.getSelection();
+			if ((selection || editor.getLine(saved.cursor.line)) === saved.context) {
+				const start = selection ? editor.getCursor('from') : { line: saved.cursor.line, ch: 0 };
+				const target = editor.offsetToPos(editor.posToOffset(start) + index);
+				editor.setCursor(target);
+				editor.scrollIntoView({ from: target, to: target });
+				return;
+			}
+		}
+		if (this.isMobile()) {
+			this.modalEl.ownerDocument.defaultView?.setTimeout(() => {
+				if (stillAtSource()) editor.scrollTo(saved.scroll.left, saved.scroll.top);
+			}, 350);
+		}
 	}
 
 	/**
@@ -498,7 +632,7 @@ class SearchDialog extends Modal {
 		}
 		const memo = this.memoTextArea?.value?.trim() ?? '';
 		try {
-			await writeToHistory(this.app, PLUGIN_SETTINGS.historyFilePath, this.data.context, this.searchWord, memo);
+			await writeToHistory(this.app, PLUGIN_SETTINGS.historyFilePath, this.contextTextArea.value, this.searchWord, memo);
 			new Notice(`"${this.searchWord}" をメモに追加しました`);
 			this.close();
 		} catch (e) {
@@ -515,7 +649,7 @@ class SearchDialog extends Modal {
 			return;
 		}
 		try {
-			await writeToHistory(this.app, PLUGIN_SETTINGS.historyFilePath, this.data.context, this.searchWord, '');
+			await writeToHistory(this.app, PLUGIN_SETTINGS.historyFilePath, this.contextTextArea.value, this.searchWord, '');
 			this.close();
 			await this.openHistoryAtMemoLine();
 		} catch (e) {

@@ -43,6 +43,60 @@
     justify-content: flex-end;
 }
 
+body:not(.is-mobile) .modal.monokakido-search-dialog > :is(.modal-header-button, .modal-close-button) .svg-icon {
+    --icon-size: var(--icon-l, 18px);
+}
+
+.modal.monokakido-search-dialog .monokakido-context-row {
+    margin-block-start: var(--size-4-2, 8px);
+}
+
+.modal.monokakido-search-dialog .monokakido-context-measure {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+    box-sizing: content-box;
+}
+
+.modal.monokakido-search-dialog textarea.monokakido-context-position {
+    background-image: linear-gradient(var(--interactive-accent), var(--interactive-accent));
+    background-repeat: no-repeat;
+    background-attachment: local;
+    background-origin: padding-box;
+    background-position: var(--monokakido-position-x) var(--monokakido-position-y);
+    background-size: 2px var(--monokakido-position-height);
+}
+
+.modal.monokakido-search-dialog .monokakido-candidate-row .setting-item-control,
+.modal.monokakido-search-dialog .monokakido-candidates {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.modal.monokakido-search-dialog .monokakido-candidates {
+    gap: 6px;
+}
+
+.modal.monokakido-search-dialog .monokakido-candidates-mobile {
+    gap: 4px;
+}
+
+.modal.monokakido-search-dialog .monokakido-candidates button {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.modal.monokakido-search-dialog .monokakido-candidate-label {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* Keep native Setting / TextComponent structure and mobile control styling. */
 .monokakido-settings .setting-item-info,
 .monokakido-settings .setting-item-control {
