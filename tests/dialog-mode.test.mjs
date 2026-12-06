@@ -5,8 +5,8 @@ import { loadUtility, replaceGlobal } from './helpers/load-utility.mjs';
 
 const { openDialog, boundary, Platform, MarkdownView } = await loadUtility('dialog-mode-utils');
 
-function createDialog(t, view, context = 'hello world', cursorIndex = 1) {
-	Platform.isMobileApp = false;
+function createDialog(t, view, context = 'hello world', cursorIndex = 1, isDesktop = true) {
+	t.mock.property(Platform, 'isMobileApp', !isDesktop);
 	const callbacks = [];
 	const ownerWindow = {
 		setTimeout: t.mock.fn((callback, delay) => { callbacks.push({ callback, delay }); return callbacks.length; }),
@@ -21,12 +21,54 @@ function createDialog(t, view, context = 'hello world', cursorIndex = 1) {
 		adoptNode: t.mock.fn(node => { node.ownerDocument = ownerDocument; return node; }),
 	};
 	replaceGlobal(t, 'createEl', t.mock.fn(tag => ({ tagName: tag.toUpperCase(), ownerDocument: {}, parentNode: null })));
-	const app = { workspace: { containerEl: { ownerDocument }, getMostRecentLeaf: () => ({ view }) } };
+	const modalScope = { register: t.mock.fn() };
+	const app = { modalScope, workspace: { containerEl: { ownerDocument }, getMostRecentLeaf: () => ({ view }) } };
 	openDialog(app, { context, cursorIndex, searchWord: 'hello', rawWord: 'hello' });
 	const dialog = boundary.lastDialog;
 	t.mock.method(dialog, 'renderCandidates', () => {});
-	return { dialog, callbacks, ownerWindow, ownerDocument };
+	return { dialog, callbacks, ownerWindow, ownerDocument, modalScope };
 }
+
+test('macOS dialog shortcuts focus and activate the currently rendered dictionary buttons', t => {
+	t.mock.property(Platform, 'isDesktopApp', true);
+	t.mock.property(Platform, 'isMacOS', true);
+	const { dialog, modalScope } = createDialog(t);
+	const shortcuts = modalScope.register.mock.calls.map(call => call.arguments);
+	assert.deepEqual(shortcuts.map(([modifiers, key]) => [modifiers, key]),
+		Array.from('123456789', key => [['Ctrl'], key]));
+
+	const focusDictionary = shortcuts[1][2];
+	let button = { focus: t.mock.fn(), click: t.mock.fn() };
+	const firstButton = button;
+	dialog.dictButtonContainer = {
+		querySelector(selector) {
+			assert.equal(selector, 'button[aria-keyshortcuts="Control+2"]');
+			return button;
+		},
+	};
+	assert.equal(focusDictionary({ isComposing: true }), undefined);
+	assert.equal(focusDictionary({ repeat: true }), false);
+	assert.equal(firstButton.focus.mock.callCount(), 0);
+	assert.equal(firstButton.click.mock.callCount(), 0);
+	assert.equal(focusDictionary({}), false);
+	assert.equal(firstButton.focus.mock.callCount(), 1);
+	assert.equal(firstButton.click.mock.callCount(), 1);
+	button = { focus: t.mock.fn(), click: t.mock.fn() };
+	assert.equal(focusDictionary({}), false);
+	assert.equal(button.focus.mock.callCount(), 1);
+	assert.equal(button.click.mock.callCount(), 1);
+	assert.equal(firstButton.focus.mock.callCount(), 1);
+	assert.equal(firstButton.click.mock.callCount(), 1);
+	button = null;
+	assert.equal(focusDictionary({}), undefined);
+});
+
+test('mobile dialogs do not register dictionary shortcuts', t => {
+	t.mock.property(Platform, 'isDesktopApp', false);
+	t.mock.property(Platform, 'isMacOS', false);
+	const { modalScope } = createDialog(t, undefined, 'hello', 0, false);
+	assert.equal(modalScope.register.mock.callCount(), 0);
+});
 
 test('closing before analysis finishes maps the active end into a multiline editor selection', t => {
 	const view = new MarkdownView();

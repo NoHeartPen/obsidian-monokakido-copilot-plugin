@@ -4,6 +4,8 @@ import { buildDictUrl } from './open-dict-utils';
 import { writeToHistory } from './history-utils';
 import { getRawCursorWord, analyzeCursorWord } from './analyze-word-utils';
 
+const DICTIONARY_SHORTCUT_KEYS = '123456789';
+
 interface DialogWordData {
 	/**
 	 * 查词时的上下文文本
@@ -88,6 +90,22 @@ class SearchDialog extends Modal {
 		this.searchWord = data.searchWord;  // 默认选择第一个候选词（API 分析结果）
 		this.candidates = this.buildCandidates(data);
 		this.lastCursorPos = data.cursorIndex;
+		if (Platform.isDesktopApp && Platform.isMacOS) {
+			for (const key of DICTIONARY_SHORTCUT_KEYS) {
+				this.scope.register(['Ctrl'], key, event => {
+					if (event.isComposing) return;
+					const button = this.dictButtonContainer.querySelector<HTMLButtonElement>(
+						`button[aria-keyshortcuts="Control+${key}"]`,
+					);
+					if (!button) return;
+					if (!event.repeat) {
+						button.focus();
+						button.click();
+					}
+					return false;
+				});
+			}
+		}
 		// 在 Modal.open() 改变焦点或唤起键盘之前保存位置。
 		const view = this.app.workspace.getMostRecentLeaf()?.view;
 		if (view instanceof MarkdownView) {
@@ -451,32 +469,24 @@ class SearchDialog extends Modal {
 			return;
 		}
 
-		// 第一个按钮: デフォルトの辞書（使用 dictURL 设置）
-		const defaultUrl = buildDictUrl(this.searchWord);
-		const defaultBtn = new ButtonComponent(this.dictButtonContainer)
-			.setButtonText('デフォルト')
-			.setCta()
-			.onClick(() => {
-				this.modalEl.ownerDocument.defaultView?.open(defaultUrl, '_blank');
-			});
-
-		if (this.isMobile()) {
-			this.applyMobileButtonContentWidth(defaultBtn);
-		} else {
-			// 桌面端: 按钮宽度按内容自适应，不撑开
-			defaultBtn.buttonEl.addClass('monokakido-content-width');
-		}
-
-		// 后续按钮: 用户自定义的辞典
-		const categories = PLUGIN_SETTINGS.dialogDictCategories;
-		categories.forEach(({ label, url: urlTemplate }) => {
+		const dictionaries = [
+			{ label: 'デフォルト', url: PLUGIN_SETTINGS.dictURL },
+			...PLUGIN_SETTINGS.dialogDictCategories,
+		];
+		dictionaries.forEach(({ label, url: urlTemplate }, index) => {
 			const url = buildDictUrl(this.searchWord, urlTemplate);
+			const key = DICTIONARY_SHORTCUT_KEYS[index];
 			const btn = new ButtonComponent(this.dictButtonContainer)
 				.setButtonText(label)
 				.onClick(() => {
 					this.modalEl.ownerDocument.defaultView?.open(url, '_blank');
 				});
 
+			if (index === 0) btn.setCta();
+			if (Platform.isDesktopApp && Platform.isMacOS && key !== undefined) {
+				btn.setTooltip(`⌃${key} で開く`);
+				btn.buttonEl.setAttribute('aria-keyshortcuts', `Control+${key}`);
+			}
 			if (this.isMobile()) {
 				this.applyMobileButtonContentWidth(btn);
 			} else {
