@@ -5,6 +5,8 @@
     "eslint.useFlatConfig": true,
     "eslint.validate": ["javascript", "typescript", "json"],
     "cSpell.words": [
-        "Monokakido"
+        "Monokakido",
+        "noopener",
+        "noreferrer"
     ]
 }
